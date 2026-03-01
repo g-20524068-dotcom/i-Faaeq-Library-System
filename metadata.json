@@ -1,0 +1,7 @@
+{
+  "name": "I-Faaeq Library System",
+  "description": "Sistem pengurusan perpustakaan sekolah (PSS) Al-Faaeq yang lengkap merangkumi modul OPAC, Inventori, Keahlian, Sirkulasi, dan Tempahan.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}

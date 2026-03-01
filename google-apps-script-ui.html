@@ -1,0 +1,90 @@
+<!-- 
+  GOOGLE APPS SCRIPT FRONTEND (index.html)
+  This is a simplified version of the UI for deployment within Google Apps Script.
+-->
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+  <style>
+    .card { @apply bg-white p-6 rounded-xl shadow-sm border border-gray-100; }
+  </style>
+</head>
+<body class="bg-gray-50 font-sans">
+  <div id="app" class="p-8 max-w-6xl mx-auto">
+    <!-- Navigation -->
+    <nav class="flex gap-4 mb-8">
+      <button onclick="showPage('dashboard')" class="px-4 py-2 bg-blue-600 text-white rounded-lg">Dashboard</button>
+      <button onclick="showPage('opac')" class="px-4 py-2 bg-gray-200 rounded-lg">OPAC</button>
+    </nav>
+
+    <!-- Dashboard Page -->
+    <div id="dashboard" class="page">
+      <h1 class="text-2xl font-bold mb-6">Admin Dashboard</h1>
+      <div class="grid grid-cols-4 gap-6 mb-8" id="stats-container">
+        <div class="card">
+          <p class="text-gray-500 text-sm">Buku</p>
+          <p id="stat-books" class="text-3xl font-bold">-</p>
+        </div>
+        <div class="card">
+          <p class="text-gray-500 text-sm">Ahli</p>
+          <p id="stat-members" class="text-3xl font-bold">-</p>
+        </div>
+        <div class="card">
+          <p class="text-gray-500 text-sm">Pinjaman Aktif</p>
+          <p id="stat-loans" class="text-3xl font-bold">-</p>
+        </div>
+        <div class="card">
+          <p class="text-gray-500 text-sm">Tempahan</p>
+          <p id="stat-bookings" class="text-3xl font-bold">-</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- OPAC Page -->
+    <div id="opac" class="page hidden">
+      <h1 class="text-2xl font-bold mb-6">Carian OPAC</h1>
+      <div class="flex gap-4 mb-8">
+        <input id="search-input" type="text" placeholder="Cari judul, pengarang..." class="flex-1 p-3 border rounded-lg">
+        <button onclick="doSearch()" class="px-6 py-3 bg-blue-600 text-white rounded-lg">Cari</button>
+      </div>
+      <div id="results" class="grid grid-cols-1 gap-4"></div>
+    </div>
+  </div>
+
+  <script>
+    function showPage(id) {
+      document.querySelectorAll('.page').forEach(p => p.classList.add('hidden'));
+      document.getElementById(id).classList.remove('hidden');
+      if (id === 'dashboard') loadStats();
+    }
+
+    function loadStats() {
+      google.script.run.withSuccessHandler(stats => {
+        document.getElementById('stat-books').innerText = stats.totalBooks;
+        document.getElementById('stat-members').innerText = stats.totalMembers;
+        document.getElementById('stat-loans').innerText = stats.activeLoans;
+        document.getElementById('stat-bookings').innerText = stats.totalBookings;
+      }).getDashboardStats();
+    }
+
+    function doSearch() {
+      const query = document.getElementById('search-input').value;
+      google.script.run.withSuccessHandler(results => {
+        const container = document.getElementById('results');
+        container.innerHTML = results.map(book => `
+          <div class="card">
+            <h3 class="font-bold text-lg">${book.JUDUL}</h3>
+            <p class="text-gray-600">Pengarang: ${book.PENGARANG}</p>
+            <p class="text-sm text-gray-400">Panggilan: ${book['NOMBOR PANGGILAN']}</p>
+          </div>
+        `).join('');
+      }).searchBooks(query);
+    }
+
+    // Initial load
+    loadStats();
+  </script>
+</body>
+</html>
