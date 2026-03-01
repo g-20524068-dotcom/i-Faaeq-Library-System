@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Search, Filter, Book as BookIcon, Info, ExternalLink, X, Library } from 'lucide-react';
+import { Search, Filter, Book as BookIcon, Info, ExternalLink, X, Library, ChevronRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Book } from '../types';
 
@@ -23,77 +23,83 @@ const SHELVES = [
 export default function OPAC({ isDarkMode }: { isDarkMode?: boolean }) {
   const [books, setBooks] = useState<Book[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [shelfFilter, setShelfFilter] = useState('all');
   const [sortBy, setSortBy] = useState('newest');
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
+  const [shelfStats, setShelfStats] = useState<Record<string, number>>({});
+  const [totalBooks, setTotalBooks] = useState(0);
+  const [isLoading, setIsLoading] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
 
   useEffect(() => {
-    fetch('/api/books').then(res => res.json()).then(setBooks);
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+      setCurrentPage(1);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  useEffect(() => {
+    fetch('/api/books/shelf-stats').then(res => res.json()).then(setShelfStats);
+    fetch('/api/stats').then(res => res.json()).then(data => setTotalBooks(data.totalBooks));
   }, []);
 
-  const shelfStats = useMemo(() => {
-    const stats: Record<string, number> = {};
-    SHELVES.forEach(s => stats[s.id] = 0);
+  const fetchBooks = async () => {
+    setIsLoading(true);
+    try {
+      // Note: The server-side search handles judul, pengarang, barkode, isbn, nomborPerolehan
+      // For shelfFilter and category filter, we might need to update the server API if we want full server-side filtering.
+      // For now, let's just use the search parameter for the main search box.
+      const res = await fetch(`/api/books?page=${currentPage}&limit=20&search=${encodeURIComponent(debouncedSearch)}`);
+      const data = await res.json();
+      setBooks(data.data);
+      setTotalPages(data.totalPages);
+    } catch (error) {
+      console.error('Error fetching books:', error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
-    books.forEach(book => {
-      const callNum = book.nomborPanggilan?.toUpperCase() || '';
-      const rack = book.lokasiRak?.toUpperCase() || '';
-      
-      if (callNum.startsWith('000')) stats['000']++;
-      else if (callNum.startsWith('100')) stats['100']++;
-      else if (callNum.startsWith('200')) stats['200']++;
-      else if (callNum.startsWith('300')) stats['300']++;
-      else if (callNum.startsWith('400')) stats['400']++;
-      else if (callNum.startsWith('500')) stats['500']++;
-      else if (callNum.startsWith('600')) stats['600']++;
-      else if (callNum.startsWith('700')) stats['700']++;
-      else if (callNum.startsWith('800')) stats['800']++;
-      else if (callNum.startsWith('900')) stats['900']++;
-      else if (rack.includes('MELAYU') || callNum.startsWith('F BM')) stats['FBM']++;
-      else if (rack.includes('INGGERIS') || callNum.startsWith('F BI')) stats['FBI']++;
-      else if (rack.includes('KOMIK') || callNum.startsWith('K')) stats['KMK']++;
-      else if (rack.includes('RUJUKAN') || callNum.startsWith('R')) stats['RUJ']++;
-    });
+  useEffect(() => {
+    fetchBooks();
+  }, [currentPage, debouncedSearch]);
 
-    return stats;
-  }, [books]);
-
+  // Client-side filtering for category and shelf (since they are not yet in the server API)
+  // Ideally, these should be moved to server-side too if the dataset is huge.
   const filteredBooks = useMemo(() => {
-    let result = books.filter(book => {
-      const s = searchTerm.toLowerCase();
-      const matchesSearch = (book.judul?.toLowerCase() || '').includes(s) || 
-                           (book.pengarang?.toLowerCase() || '').includes(s) ||
-                           (book.nomborPanggilan?.toLowerCase() || '').includes(s) ||
-                           (book.isbn || '').includes(s) ||
-                           (book.nomborPerolehan || '').includes(s);
-      
-      const matchesFilter = filter === 'all' || book.kategori === filter;
-      
-      let matchesShelf = shelfFilter === 'all';
-      if (!matchesShelf) {
+    let result = [...books];
+    
+    if (filter !== 'all') {
+      result = result.filter(book => book.kategori === filter);
+    }
+    
+    if (shelfFilter !== 'all') {
+      result = result.filter(book => {
         const callNum = book.nomborPanggilan?.toUpperCase() || '';
         const rack = book.lokasiRak?.toUpperCase() || '';
-        if (shelfFilter === '000') matchesShelf = callNum.startsWith('000');
-        else if (shelfFilter === '100') matchesShelf = callNum.startsWith('100');
-        else if (shelfFilter === '200') matchesShelf = callNum.startsWith('200');
-        else if (shelfFilter === '300') matchesShelf = callNum.startsWith('300');
-        else if (shelfFilter === '400') matchesShelf = callNum.startsWith('400');
-        else if (shelfFilter === '500') matchesShelf = callNum.startsWith('500');
-        else if (shelfFilter === '600') matchesShelf = callNum.startsWith('600');
-        else if (shelfFilter === '700') matchesShelf = callNum.startsWith('700');
-        else if (shelfFilter === '800') matchesShelf = callNum.startsWith('800');
-        else if (shelfFilter === '900') matchesShelf = callNum.startsWith('900');
-        else if (shelfFilter === 'FBM') matchesShelf = rack.includes('MELAYU') || callNum.startsWith('F BM');
-        else if (shelfFilter === 'FBI') matchesShelf = rack.includes('INGGERIS') || callNum.startsWith('F BI');
-        else if (shelfFilter === 'KMK') matchesShelf = rack.includes('KOMIK') || callNum.startsWith('K');
-        else if (shelfFilter === 'RUJ') matchesShelf = rack.includes('RUJUKAN') || callNum.startsWith('R');
-      }
+        if (shelfFilter === '000') return callNum.startsWith('000');
+        if (shelfFilter === '100') return callNum.startsWith('100');
+        if (shelfFilter === '200') return callNum.startsWith('200');
+        if (shelfFilter === '300') return callNum.startsWith('300');
+        if (shelfFilter === '400') return callNum.startsWith('400');
+        if (shelfFilter === '500') return callNum.startsWith('500');
+        if (shelfFilter === '600') return callNum.startsWith('600');
+        if (shelfFilter === '700') return callNum.startsWith('700');
+        if (shelfFilter === '800') return callNum.startsWith('800');
+        if (shelfFilter === '900') return callNum.startsWith('900');
+        if (shelfFilter === 'FBM') return rack.includes('MELAYU') || callNum.startsWith('F BM');
+        if (shelfFilter === 'FBI') return rack.includes('INGGERIS') || callNum.startsWith('F BI');
+        if (shelfFilter === 'KMK') return rack.includes('KOMIK') || callNum.startsWith('K');
+        if (shelfFilter === 'RUJ') return rack.includes('RUJUKAN') || callNum.startsWith('R');
+        return true;
+      });
+    }
 
-      return matchesSearch && matchesFilter && matchesShelf;
-    });
-
-    // Sorting
+    // Sorting (client-side for the current page)
     result.sort((a, b) => {
       if (sortBy === 'az') return (a.judul || '').localeCompare(b.judul || '');
       if (sortBy === 'za') return (b.judul || '').localeCompare(a.judul || '');
@@ -102,7 +108,7 @@ export default function OPAC({ isDarkMode }: { isDarkMode?: boolean }) {
     });
 
     return result;
-  }, [books, searchTerm, filter, shelfFilter, sortBy]);
+  }, [books, filter, shelfFilter, sortBy]);
 
   return (
     <div className="space-y-8 pb-12">
@@ -115,7 +121,7 @@ export default function OPAC({ isDarkMode }: { isDarkMode?: boolean }) {
             </div>
             <div>
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Jumlah Keseluruhan</p>
-              <p className="text-xl font-black text-slate-900 dark:text-white">{books.length} Naskhah</p>
+              <p className="text-xl font-black text-slate-900 dark:text-white">{totalBooks} Naskhah</p>
             </div>
           </div>
           <div className="hidden md:block text-right">
@@ -184,56 +190,111 @@ export default function OPAC({ isDarkMode }: { isDarkMode?: boolean }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-        {filteredBooks.map((book) => (
-          <motion.div
-            layout
-            key={book.nomborPerolehan}
-            className="bg-white dark:bg-slate-900/80 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden flex flex-col group backdrop-blur-sm"
-          >
-            <div className="aspect-[3/4] bg-slate-100 dark:bg-slate-800 relative overflow-hidden">
-              {book.imejUrl ? (
-                <img 
-                  src={book.imejUrl} 
-                  alt={book.judul} 
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                  referrerPolicy="no-referrer"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-slate-300 dark:text-slate-700">
-                  <BookIcon size={64} />
+      {isLoading ? (
+        <div className="flex flex-col items-center justify-center py-20">
+          <div className="w-12 h-12 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin mb-4" />
+          <p className="text-slate-500 font-bold">Mencari buku...</p>
+        </div>
+      ) : filteredBooks.length === 0 ? (
+        <div className="bg-white dark:bg-slate-900/80 p-12 rounded-2xl border border-slate-200 dark:border-slate-800 text-center">
+          <p className="text-slate-500">Tiada buku dijumpai untuk carian ini.</p>
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+            {filteredBooks.map((book) => (
+              <motion.div
+                layout
+                key={book.nomborPerolehan}
+                className="bg-white dark:bg-slate-900/80 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden flex flex-col group backdrop-blur-sm"
+              >
+                <div className="aspect-[3/4] bg-slate-100 dark:bg-slate-800 relative overflow-hidden">
+                  {book.imejUrl ? (
+                    <img 
+                      src={book.imejUrl} 
+                      alt={book.judul} 
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-slate-300 dark:text-slate-700">
+                      <BookIcon size={64} />
+                    </div>
+                  )}
+                  <div className="absolute top-4 right-4">
+                    <span className={`px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                      book.status === 'ADA' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+                    }`}>
+                      {book.status}
+                    </span>
+                  </div>
                 </div>
-              )}
-              <div className="absolute top-4 right-4">
-                <span className={`px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                  book.status === 'ADA' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
-                }`}>
-                  {book.status}
-                </span>
-              </div>
-            </div>
-            <div className="p-5 flex-1 flex flex-col">
-              <p className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest mb-1">{book.kategori}</p>
-              <h4 className="font-bold text-slate-900 dark:text-white line-clamp-2 leading-tight mb-2 group-hover:text-emerald-600 transition-colors">
-                {book.judul}
-              </h4>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">Oleh: {book.pengarang}</p>
-              
-              <div className="mt-auto pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                <div className="text-[10px] font-mono text-slate-400">
-                  {book.nomborPanggilan}
+                <div className="p-5 flex-1 flex flex-col">
+                  <p className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest mb-1">{book.kategori}</p>
+                  <h4 className="font-bold text-slate-900 dark:text-white line-clamp-2 leading-tight mb-2 group-hover:text-emerald-600 transition-colors">
+                    {book.judul}
+                  </h4>
+                  <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">Oleh: {book.pengarang}</p>
+                  
+                  <div className="mt-auto pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                    <div className="text-[10px] font-mono text-slate-400">
+                      {book.nomborPanggilan}
+                    </div>
+                    <button 
+                      onClick={() => setSelectedBook(book)}
+                      className="p-2 text-slate-400 hover:text-emerald-500 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 rounded-lg transition-colors"
+                    >
+                      <Info size={20} />
+                    </button>
+                  </div>
                 </div>
-                <button 
-                  onClick={() => setSelectedBook(book)}
-                  className="p-2 text-slate-400 hover:text-emerald-500 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 rounded-lg transition-colors"
-                >
-                  <Info size={20} />
-                </button>
-              </div>
+              </motion.div>
+            ))}
+          </div>
+
+          {/* Pagination */}
+          <div className="flex items-center justify-center gap-2 mt-12">
+            <button 
+              disabled={currentPage === 1 || isLoading}
+              onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+              className="p-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl disabled:opacity-50"
+            >
+              <ChevronRight size={20} className="rotate-180" />
+            </button>
+            <div className="flex items-center gap-1">
+              {[...Array(Math.min(5, totalPages))].map((_, i) => {
+                let pageNum = currentPage;
+                if (currentPage <= 3) pageNum = i + 1;
+                else if (currentPage >= totalPages - 2) pageNum = totalPages - 4 + i;
+                else pageNum = currentPage - 2 + i;
+
+                if (pageNum <= 0 || pageNum > totalPages) return null;
+
+                return (
+                  <button
+                    key={pageNum}
+                    onClick={() => setCurrentPage(pageNum)}
+                    className={`w-10 h-10 font-bold rounded-xl transition-all ${
+                      currentPage === pageNum 
+                      ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/20' 
+                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50'
+                    }`}
+                  >
+                    {pageNum}
+                  </button>
+                );
+              })}
             </div>
-          </motion.div>
-        ))}
-      </div>
+            <button 
+              disabled={currentPage === totalPages || isLoading}
+              onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+              className="p-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl disabled:opacity-50"
+            >
+              <ChevronRight size={20} />
+            </button>
+          </div>
+        </>
+      )}
 
       {/* Book Detail Modal */}
       <AnimatePresence>

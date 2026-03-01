@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Edit2, Trash2, Search, Download, Upload, Barcode as BarcodeIcon, Printer, X } from 'lucide-react';
+import { Plus, Edit2, Trash2, Search, Download, Upload, Barcode as BarcodeIcon, Printer, X, ChevronRight } from 'lucide-react';
 import Barcode from 'react-barcode';
 import { motion } from 'motion/react';
 import { Book } from '../types';
@@ -8,13 +8,41 @@ import BookLabels from './BookLabels';
 export default function Inventory({ isDarkMode }: { isDarkMode: boolean }) {
   const [books, setBooks] = useState<Book[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingBook, setEditingBook] = useState<Partial<Book> | null>(null);
   const [selectedBookForLabel, setSelectedBookForLabel] = useState<Book | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalItems, setTotalItems] = useState(0);
+  const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
-    fetch('/api/books').then(res => res.json()).then(setBooks);
-  }, []);
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+      setCurrentPage(1); // Reset to page 1 on new search
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  const fetchBooks = async () => {
+    setIsLoading(true);
+    try {
+      const res = await fetch(`/api/books?page=${currentPage}&limit=20&search=${encodeURIComponent(debouncedSearch)}`);
+      const data = await res.json();
+      setBooks(data.data);
+      setTotalPages(data.totalPages);
+      setTotalItems(data.total);
+    } catch (error) {
+      console.error('Error fetching books:', error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchBooks();
+  }, [currentPage, debouncedSearch]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -34,7 +62,7 @@ export default function Inventory({ isDarkMode }: { isDarkMode: boolean }) {
     if (res.ok) {
       setIsModalOpen(false);
       setEditingBook(null);
-      fetch('/api/books').then(res => res.json()).then(setBooks);
+      fetchBooks();
     }
   };
 
@@ -45,7 +73,7 @@ export default function Inventory({ isDarkMode }: { isDarkMode: boolean }) {
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
           <input
             type="text"
-            placeholder="Cari koleksi..."
+            placeholder="Cari koleksi (Judul, Pengarang, Barkod, ISBN)..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="w-full pl-11 pr-4 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:text-white"
@@ -78,7 +106,22 @@ export default function Inventory({ isDarkMode }: { isDarkMode: boolean }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {books.filter(b => b.judul.toLowerCase().includes(searchTerm.toLowerCase())).map((book) => (
+              {isLoading ? (
+                <tr>
+                  <td colSpan={6} className="px-6 py-12 text-center">
+                    <div className="flex flex-col items-center gap-2">
+                      <div className="w-8 h-8 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+                      <p className="text-sm text-slate-500">Memuatkan data...</p>
+                    </div>
+                  </td>
+                </tr>
+              ) : books.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-6 py-12 text-center">
+                    <p className="text-slate-500">Tiada rekod dijumpai.</p>
+                  </td>
+                </tr>
+              ) : books.map((book) => (
                 <tr key={book.nomborPerolehan} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors group">
                   <td className="px-6 py-4">
                     <div className="flex items-center gap-3">
@@ -131,6 +174,53 @@ export default function Inventory({ isDarkMode }: { isDarkMode: boolean }) {
               ))}
             </tbody>
           </table>
+        </div>
+
+        {/* Pagination */}
+        <div className="px-6 py-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
+          <p className="text-xs text-slate-500">
+            Menunjukkan <span className="font-bold">{(currentPage - 1) * 20 + 1}</span> hingga <span className="font-bold">{Math.min(currentPage * 20, totalItems)}</span> daripada <span className="font-bold">{totalItems}</span> rekod
+          </p>
+          <div className="flex items-center gap-2">
+            <button 
+              disabled={currentPage === 1 || isLoading}
+              onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+              className="p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg disabled:opacity-50 transition-colors"
+            >
+              <ChevronRight size={18} className="rotate-180" />
+            </button>
+            <div className="flex items-center gap-1">
+              {[...Array(Math.min(5, totalPages))].map((_, i) => {
+                let pageNum = currentPage;
+                if (currentPage <= 3) pageNum = i + 1;
+                else if (currentPage >= totalPages - 2) pageNum = totalPages - 4 + i;
+                else pageNum = currentPage - 2 + i;
+
+                if (pageNum <= 0 || pageNum > totalPages) return null;
+
+                return (
+                  <button
+                    key={pageNum}
+                    onClick={() => setCurrentPage(pageNum)}
+                    className={`w-8 h-8 text-xs font-bold rounded-lg transition-all ${
+                      currentPage === pageNum 
+                      ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/20' 
+                      : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {pageNum}
+                  </button>
+                );
+              })}
+            </div>
+            <button 
+              disabled={currentPage === totalPages || isLoading}
+              onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+              className="p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg disabled:opacity-50 transition-colors"
+            >
+              <ChevronRight size={18} />
+            </button>
+          </div>
         </div>
       </div>
 

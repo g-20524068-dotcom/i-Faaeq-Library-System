@@ -28,25 +28,14 @@ export default function Dashboard({ user, isDarkMode }: DashboardProps) {
   useEffect(() => {
     const fetchStats = async () => {
       try {
-        const [booksRes, membersRes, usageRes, bbmRes, ruangRes] = await Promise.all([
-          fetch('/api/books'),
-          fetch('/api/members'),
-          fetch('/api/reports/daily'),
-          fetch('/api/bookings/bbm'),
-          fetch('/api/bookings/ruang')
-        ]);
+        const res = await fetch('/api/stats');
+        const data = await res.json();
         
-        const books = await booksRes.json();
-        const members = await membersRes.json();
-        const daily = await usageRes.json();
-        const bbm = await bbmRes.json();
-        const ruang = await ruangRes.json();
-
         setStats({
-          totalBooks: books.length,
-          totalMembers: members.length,
-          activeLoans: daily.loans.filter((l: any) => l.STATUS_PINJAMAN === 'DIPINJAM').length,
-          todayUsage: daily.usage.length + bbm.length + ruang.length // Total activity/bookings
+          totalBooks: data.totalBooks,
+          totalMembers: data.totalMembers,
+          activeLoans: data.activeLoans,
+          todayUsage: data.todayActivity
         });
       } catch (e) {
         console.error(e);

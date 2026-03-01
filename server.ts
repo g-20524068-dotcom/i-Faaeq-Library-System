@@ -35,6 +35,12 @@ function initDb() {
     )
   `);
 
+  // Add indexes for performance
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_buku_judul ON BUKU_INDUK(judul)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_buku_pengarang ON BUKU_INDUK(pengarang)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_buku_barkode ON BUKU_INDUK(barkode)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_buku_isbn ON BUKU_INDUK(isbn)`);
+
   // AHLI_PSS
   db.exec(`
     CREATE TABLE IF NOT EXISTS AHLI_PSS (
@@ -226,8 +232,96 @@ async function startServer() {
 
   // OPAC / Books
   app.get("/api/books", (req, res) => {
-    const books = db.prepare("SELECT * FROM BUKU_INDUK").all();
-    res.json(books);
+    const page = parseInt(req.query.page as string) || 1;
+    const limit = parseInt(req.query.limit as string) || 50;
+    const search = (req.query.search as string) || "";
+    const offset = (page - 1) * limit;
+
+    let books;
+    let total;
+
+    if (search) {
+      const searchPattern = `%${search}%`;
+      books = db.prepare(`
+        SELECT * FROM BUKU_INDUK 
+        WHERE judul LIKE ? OR pengarang LIKE ? OR barkode LIKE ? OR isbn LIKE ? OR nomborPerolehan LIKE ?
+        ORDER BY nomborPerolehan DESC
+        LIMIT ? OFFSET ?
+      `).all(searchPattern, searchPattern, searchPattern, searchPattern, searchPattern, limit, offset);
+
+      total = db.prepare(`
+        SELECT COUNT(*) as count FROM BUKU_INDUK 
+        WHERE judul LIKE ? OR pengarang LIKE ? OR barkode LIKE ? OR isbn LIKE ? OR nomborPerolehan LIKE ?
+      `).get(searchPattern, searchPattern, searchPattern, searchPattern, searchPattern) as any;
+    } else {
+      books = db.prepare("SELECT * FROM BUKU_INDUK ORDER BY nomborPerolehan DESC LIMIT ? OFFSET ?").all(limit, offset);
+      total = db.prepare("SELECT COUNT(*) as count FROM BUKU_INDUK").get() as any;
+    }
+
+    res.json({
+      data: books,
+      total: total.count,
+      page,
+      limit,
+      totalPages: Math.ceil(total.count / limit)
+    });
+  });
+
+  app.get("/api/stats", (req, res) => {
+    const totalBooks = db.prepare("SELECT COUNT(*) as count FROM BUKU_INDUK").get() as any;
+    const totalMembers = db.prepare("SELECT COUNT(*) as count FROM AHLI_PSS").get() as any;
+    const activeLoans = db.prepare("SELECT COUNT(*) as count FROM PINJAMAN WHERE STATUS_PINJAMAN = 'DIPINJAM'").get() as any;
+    
+    // Today's activity
+    const today = new Date().toLocaleDateString('en-GB');
+    const todayUsage = db.prepare("SELECT COUNT(*) as count FROM PENGGUNAAN_PSS WHERE TARIKH = ?").get(today) as any;
+    const todayBbm = db.prepare("SELECT COUNT(*) as count FROM TEMPAHAN_BBM WHERE TARIKH_GUNA = ?").get(today) as any;
+    const todayRuang = db.prepare("SELECT COUNT(*) as count FROM TEMPAHAN_RUANG WHERE TARIKH_GUNA = ?").get(today) as any;
+
+    res.json({
+      totalBooks: totalBooks.count,
+      totalMembers: totalMembers.count,
+      activeLoans: activeLoans.count,
+      todayActivity: todayUsage.count + todayBbm.count + todayRuang.count
+    });
+  });
+
+  app.get("/api/books/shelf-stats", (req, res) => {
+    const shelves = [
+      { id: '000', pattern: '000%' },
+      { id: '100', pattern: '100%' },
+      { id: '200', pattern: '200%' },
+      { id: '300', pattern: '300%' },
+      { id: '400', pattern: '400%' },
+      { id: '500', pattern: '500%' },
+      { id: '600', pattern: '600%' },
+      { id: '700', pattern: '700%' },
+      { id: '800', pattern: '800%' },
+      { id: '900', pattern: '900%' },
+    ];
+
+    const stats: Record<string, number> = {};
+    
+    // Dewey stats
+    shelves.forEach(s => {
+      const result = db.prepare("SELECT COUNT(*) as count FROM BUKU_INDUK WHERE nomborPanggilan LIKE ?").get(s.pattern) as any;
+      stats[s.id] = result.count;
+    });
+
+    // Special categories
+    stats['FBM'] = (db.prepare("SELECT COUNT(*) as count FROM BUKU_INDUK WHERE lokasiRak LIKE '%MELAYU%' OR nomborPanggilan LIKE 'F BM%'").get() as any).count;
+    stats['FBI'] = (db.prepare("SELECT COUNT(*) as count FROM BUKU_INDUK WHERE lokasiRak LIKE '%INGGERIS%' OR nomborPanggilan LIKE 'F BI%'").get() as any).count;
+    stats['KMK'] = (db.prepare("SELECT COUNT(*) as count FROM BUKU_INDUK WHERE lokasiRak LIKE '%KOMIK%' OR nomborPanggilan LIKE 'K%'").get() as any).count;
+    stats['RUJ'] = (db.prepare("SELECT COUNT(*) as count FROM BUKU_INDUK WHERE lokasiRak LIKE '%RUJUKAN%' OR nomborPanggilan LIKE 'R%'").get() as any).count;
+
+    res.json(stats);
+  });
+
+  app.get("/api/books/lookup/:id", (req, res) => {
+    const { id } = req.params;
+    const book = db.prepare("SELECT * FROM BUKU_INDUK WHERE barkode = ? OR nomborPerolehan = ?").get(id, id);
+    if (book) res.json(book);
+    else res.status(404).json({ success: false, message: "Buku tidak dijumpai" });
   });
 
   app.post("/api/books", (req, res) => {
@@ -246,8 +340,46 @@ async function startServer() {
 
   // Membership
   app.get("/api/members", (req, res) => {
-    const members = db.prepare("SELECT * FROM AHLI_PSS").all();
-    res.json(members);
+    const page = parseInt(req.query.page as string) || 1;
+    const limit = parseInt(req.query.limit as string) || 50;
+    const search = (req.query.search as string) || "";
+    const offset = (page - 1) * limit;
+
+    let members;
+    let total;
+
+    if (search) {
+      const searchPattern = `%${search}%`;
+      members = db.prepare(`
+        SELECT * FROM AHLI_PSS 
+        WHERE nama LIKE ? OR idAhli LIKE ? OR email LIKE ?
+        ORDER BY idAhli DESC
+        LIMIT ? OFFSET ?
+      `).all(searchPattern, searchPattern, searchPattern, limit, offset);
+
+      total = db.prepare(`
+        SELECT COUNT(*) as count FROM AHLI_PSS 
+        WHERE nama LIKE ? OR idAhli LIKE ? OR email LIKE ?
+      `).get(searchPattern, searchPattern, searchPattern) as any;
+    } else {
+      members = db.prepare("SELECT * FROM AHLI_PSS ORDER BY idAhli DESC LIMIT ? OFFSET ?").all(limit, offset);
+      total = db.prepare("SELECT COUNT(*) as count FROM AHLI_PSS").get() as any;
+    }
+
+    res.json({
+      data: members,
+      total: total.count,
+      page,
+      limit,
+      totalPages: Math.ceil(total.count / limit)
+    });
+  });
+
+  app.get("/api/members/lookup/:id", (req, res) => {
+    const { id } = req.params;
+    const member = db.prepare("SELECT * FROM AHLI_PSS WHERE idAhli = ? OR barkodAhli = ?").get(id, id);
+    if (member) res.json(member);
+    else res.status(404).json({ success: false, message: "Ahli tidak dijumpai" });
   });
 
   app.post("/api/members", (req, res) => {

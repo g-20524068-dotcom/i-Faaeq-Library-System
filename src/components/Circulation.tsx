@@ -28,26 +28,34 @@ export default function Circulation({ user, isDarkMode }: CirculationProps) {
   };
 
   const handleMemberSearch = async () => {
-    const res = await fetch('/api/members');
-    const members = await res.json();
-    const found = members.find((m: Member) => m.idAhli === idAhli || m.barkodAhli === idAhli);
-    if (found) {
-      setMember(found);
-    } else {
-      setStatus({ type: 'error', message: 'Ahli tidak dijumpai' });
-      setTimeout(() => setStatus(null), 3000);
+    if (!idAhli) return;
+    try {
+      const res = await fetch(`/api/members/lookup/${encodeURIComponent(idAhli)}`);
+      if (res.ok) {
+        const found = await res.json();
+        setMember(found);
+      } else {
+        setStatus({ type: 'error', message: 'Ahli tidak dijumpai' });
+        setTimeout(() => setStatus(null), 3000);
+      }
+    } catch (e) {
+      console.error(e);
     }
   };
 
   const handleBookSearch = async () => {
-    const res = await fetch('/api/books');
-    const books = await res.json();
-    const found = books.find((b: Book) => b.barkode === barkodeBuku || b.nomborPerolehan === barkodeBuku);
-    if (found) {
-      setBook(found);
-    } else {
-      setStatus({ type: 'error', message: 'Buku tidak dijumpai' });
-      setTimeout(() => setStatus(null), 3000);
+    if (!barkodeBuku) return;
+    try {
+      const res = await fetch(`/api/books/lookup/${encodeURIComponent(barkodeBuku)}`);
+      if (res.ok) {
+        const found = await res.json();
+        setBook(found);
+      } else {
+        setStatus({ type: 'error', message: 'Buku tidak dijumpai' });
+        setTimeout(() => setStatus(null), 3000);
+      }
+    } catch (e) {
+      console.error(e);
     }
   };
 
